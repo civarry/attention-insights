@@ -7,6 +7,16 @@ art and pixel-rendered buttons; that was dropped for a single cohesive,
 consistently-styled interface (one ttk theme, one color system, consistent
 spacing) built entirely from native widgets.
 
+That version looked like a generic light-mode SaaS dashboard -- clean, but
+with no visual point of view specific to a teacher or a classroom context.
+This one leans into that deliberately: warm paper/gradebook tones instead of
+cool gray-on-white, a serif display face (Georgia, paired with Avenir Next
+for body/UI text -- both ship with macOS) for section headers and the big
+stat numbers, and chalkboard-green/terracotta/ochre as the semantic palette
+instead of generic bright red/green. Cards get a hairline warm border (via a
+plain tk.Frame wrapper, not relying on ttk theme border quirks) rather than
+floating on shadow alone, since native Tk has no box-shadow.
+
 The core metric is attention (% of detected faces oriented toward the
 screen), not emotion -- see detection/attention.py for why. Topic markers
 let a teacher tag "now covering: X" during a session so the timeline view
@@ -36,17 +46,25 @@ APP_WIDTH = 460
 APP_HEIGHT = 700
 POLL_MS = 150
 
-BG = "#F4F4F7"
-CARD_BG = "#FFFFFF"
-TEXT = "#1C1C1E"
-MUTED = "#6E6E73"
-ACCENT = "#6A3892"
-ATTENTIVE = "#2FA84F"
-MID = "#C9A227"
-INATTENTIVE = "#D64545"
-OFF_TARGET = "#C9761A"
-START_COLOR = "#2FA84F"
-STOP_COLOR = "#D64545"
+# Warm/academic palette: paper tones + chalkboard-green/terracotta/ochre
+# instead of a generic gray-and-bright-accent "app" look.
+BG = "#F6F1E7"
+CARD_BG = "#FFFDF7"
+CARD_BORDER = "#E3D8C3"
+TEXT = "#2B2620"
+MUTED = "#8A7A63"
+ACCENT = "#33593F"
+ATTENTIVE = "#33593F"
+MID = "#B8862E"
+INATTENTIVE = "#A3432F"
+OFF_TARGET = "#BF5F1F"
+START_COLOR = "#33593F"
+START_ACTIVE = "#24402E"
+STOP_COLOR = "#A3432F"
+STOP_ACTIVE = "#82301F"
+
+DISPLAY_FONT = "Georgia"
+BODY_FONT = "Avenir Next"
 
 
 class MainWindow:
@@ -118,24 +136,46 @@ class MainWindow:
 
         style.configure("TFrame", background=BG)
         style.configure("Card.TFrame", background=CARD_BG)
-        style.configure("TLabel", background=BG, foreground=TEXT, font=("Helvetica Neue", 12))
-        style.configure("Card.TLabel", background=CARD_BG, foreground=TEXT, font=("Helvetica Neue", 12))
-        style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=("Helvetica Neue", 11))
-        style.configure("CardMuted.TLabel", background=CARD_BG, foreground=MUTED, font=("Helvetica Neue", 11))
-        style.configure("Title.TLabel", background=BG, foreground=TEXT, font=("Helvetica Neue", 22, "bold"))
-        style.configure("SectionTitle.TLabel", background=CARD_BG, foreground=TEXT, font=("Helvetica Neue", 13, "bold"))
-        style.configure("Stat.TLabel", background=CARD_BG, foreground=TEXT, font=("Helvetica Neue", 30, "bold"))
+        style.configure("TLabel", background=BG, foreground=TEXT, font=(BODY_FONT, 12))
+        style.configure("Card.TLabel", background=CARD_BG, foreground=TEXT, font=(BODY_FONT, 12))
+        style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=(BODY_FONT, 11))
+        style.configure("CardMuted.TLabel", background=CARD_BG, foreground=MUTED, font=(BODY_FONT, 11))
+        style.configure("Title.TLabel", background=BG, foreground=TEXT, font=(DISPLAY_FONT, 25, "bold"))
+        style.configure("SectionTitle.TLabel", background=CARD_BG, foreground=TEXT, font=(DISPLAY_FONT, 15, "bold"))
+        style.configure("Stat.TLabel", background=CARD_BG, foreground=TEXT, font=(DISPLAY_FONT, 32, "bold"))
 
-        style.configure("TCombobox", padding=6)
-        style.configure("TEntry", padding=6)
+        style.configure("TCombobox", padding=6, font=(BODY_FONT, 11))
+        style.configure("TEntry", padding=6, font=(BODY_FONT, 11))
 
-        style.configure("Secondary.TButton", font=("Helvetica Neue", 11), padding=8)
-        style.configure("Start.TButton", font=("Helvetica Neue", 13, "bold"), padding=12,
+        style.configure("Secondary.TButton", font=(BODY_FONT, 11), padding=8)
+        style.configure("Start.TButton", font=(BODY_FONT, 13, "bold"), padding=12,
                          background=START_COLOR, foreground="white")
-        style.map("Start.TButton", background=[("active", "#268A41")])
-        style.configure("Stop.TButton", font=("Helvetica Neue", 13, "bold"), padding=12,
+        style.map("Start.TButton", background=[("active", START_ACTIVE)])
+        style.configure("Stop.TButton", font=(BODY_FONT, 13, "bold"), padding=12,
                          background=STOP_COLOR, foreground="white")
-        style.map("Stop.TButton", background=[("active", "#B93A3A")])
+        style.map("Stop.TButton", background=[("active", STOP_ACTIVE)])
+
+        # Past Sessions table -- otherwise defaults to the theme's stock
+        # white/gray, which would clash visibly against the warm palette
+        # everywhere else in the app.
+        style.configure("Treeview", background=CARD_BG, fieldbackground=CARD_BG,
+                         foreground=TEXT, font=(BODY_FONT, 10), rowheight=24, borderwidth=0)
+        style.configure("Treeview.Heading", background=BG, foreground=TEXT,
+                         font=(BODY_FONT, 10, "bold"), relief="flat")
+        style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "white")])
+
+    def _make_card(self, parent):
+        # A hairline warm border around each card, via a plain tk.Frame
+        # wrapper rather than ttk's border options -- clam's border support
+        # for Frame elements is inconsistent enough not to rely on, and this
+        # always works regardless of theme quirks.
+        outer = tk.Frame(parent, bg=CARD_BORDER)
+        outer.pack(fill="x", pady=(0, 14))
+        inner = tk.Frame(outer, bg=CARD_BG)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        padded = ttk.Frame(inner, style="Card.TFrame", padding=16)
+        padded.pack(fill="both", expand=True)
+        return padded
 
     def _build_ui(self):
         root_pad = ttk.Frame(self.root, padding=20)
@@ -144,7 +184,9 @@ class MainWindow:
         ttk.Label(root_pad, text="Attention Insights", style="Title.TLabel").pack(anchor="w")
         ttk.Label(
             root_pad, text="Teacher companion for online learning", style="Muted.TLabel",
-        ).pack(anchor="w", pady=(0, 18))
+        ).pack(anchor="w", pady=(4, 0))
+        rule = tk.Frame(root_pad, bg=ACCENT, height=2)
+        rule.pack(fill="x", pady=(8, 18))
 
         self._build_setup_card(root_pad)
         self._build_action_buttons(root_pad)
@@ -155,8 +197,7 @@ class MainWindow:
         self._refresh_windows()
 
     def _build_setup_card(self, parent):
-        card = ttk.Frame(parent, style="Card.TFrame", padding=16)
-        card.pack(fill="x", pady=(0, 14))
+        card = self._make_card(parent)
 
         ttk.Label(card, text="Meeting window", style="SectionTitle.TLabel").pack(anchor="w")
         ttk.Label(
@@ -172,7 +213,7 @@ class MainWindow:
 
         self._window_choice = tk.StringVar(value="(refresh to scan for windows)")
         self._dropdown = ttk.Combobox(
-            row, textvariable=self._window_choice, state="readonly", font=("Helvetica Neue", 11),
+            row, textvariable=self._window_choice, state="readonly", font=(BODY_FONT, 11),
         )
         self._dropdown.pack(side="left", fill="x", expand=True)
 
@@ -201,8 +242,7 @@ class MainWindow:
         ).pack(side="left", fill="x", expand=True, padx=(6, 0))
 
     def _build_status_card(self, parent):
-        card = ttk.Frame(parent, style="Card.TFrame", padding=16)
-        card.pack(fill="x", pady=(0, 14))
+        card = self._make_card(parent)
 
         ttk.Label(card, text="Live status", style="SectionTitle.TLabel").pack(anchor="w", pady=(0, 8))
 
@@ -230,8 +270,7 @@ class MainWindow:
         )
 
     def _build_topic_card(self, parent):
-        card = ttk.Frame(parent, style="Card.TFrame", padding=16)
-        card.pack(fill="x", pady=(0, 14))
+        card = self._make_card(parent)
 
         ttk.Label(card, text="Topic marker", style="SectionTitle.TLabel").pack(anchor="w")
         ttk.Label(

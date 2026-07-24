@@ -28,12 +28,18 @@ MARGIN = 20
 ALPHA = 0.92
 TOPMOST_REASSERT_MS = 1500
 
-BG = "#1E1E24"
-FG = "#F5F5F7"
-ATTENTIVE_COLOR = "#4CD964"
-MID_COLOR = "#E8B84B"
-INATTENTIVE_COLOR = "#FF5B5B"
-OFF_TARGET_COLOR = "#FF9F0A"
+# Stays dark regardless of the app's warm/light palette elsewhere -- this
+# floats over arbitrary video content and needs strong, reliable contrast,
+# which a light card background can't guarantee. Warmed to a brown-tinted
+# charcoal (rather than cool slate) and softer chalkboard-green/terracotta
+# accents so it still feels part of the same visual family as the main
+# window, just in a "compact data HUD" register instead of an editorial one.
+BG = "#1E1B16"
+FG = "#F5F0E6"
+ATTENTIVE_COLOR = "#5FA777"
+MID_COLOR = "#D9A441"
+INATTENTIVE_COLOR = "#E2725B"
+OFF_TARGET_COLOR = "#E08A3E"
 
 
 class OverlayPanel:
