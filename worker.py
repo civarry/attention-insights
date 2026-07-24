@@ -1,0 +1,151 @@
+"""
+Background capture -> detect -> classify loop, kept off the Tkinter main
+thread (the old app ran this as a blocking while-loop directly on the UI
+thread, which froze the window for the whole session).
+
+Core signal is attention (head pose: facing the screen vs turned away), not
+emotion -- see detection/attention.py for why. This keeps the loop entirely
+on OpenCV, no ML inference at all, which also means no cross-thread model
+concerns to worry about.
+"""
+import queue
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from capture.mac_window_capture import capture_window
+from detection.attention import FACING_SCREEN, TURNED_AWAY, estimate_attention
+from detection.face_detector import FaceDetector
+
+SMOOTHING_WINDOW = 5
+
+BOX_COLORS = {
+    FACING_SCREEN: (0, 200, 0),
+    TURNED_AWAY: (0, 0, 255),
+    "unknown": (180, 180, 180),
+}
+
+CAPTURE_SIZE = (1280, 720)
+
+
+@dataclass
+class Detection:
+    x: int
+    y: int
+    w: int
+    h: int
+    attention: str  # "facing_screen" | "turned_away" | "unknown"
+
+
+@dataclass
+class FrameResult:
+    frame_bgr: np.ndarray
+    detections: list = field(default_factory=list)
+    smoothed_stats: dict = field(default_factory=dict)
+    timestamp: float = 0.0
+    window_still_present: bool = True
+
+
+def summarize(detections: list) -> dict:
+    """Aggregate stats for a single frame, raw (no temporal smoothing)."""
+    count = len(detections)
+    facing = sum(1 for d in detections if d.attention == FACING_SCREEN)
+    turned = sum(1 for d in detections if d.attention == TURNED_AWAY)
+    unknown = sum(1 for d in detections if d.attention == "unknown")
+    pct_attentive = (facing / count * 100) if count else 0.0
+    return {
+        "count": count, "facing": facing, "turned": turned, "unknown": unknown,
+        "pct_attentive": pct_attentive,
+    }
+
+
+class RollingStats:
+    """Smooths per-frame stats over a short window before they reach the UI.
+
+    Face detection + pose estimation on a single frame is noisy -- motion
+    blur or a momentary glance down at notes can swing the raw per-frame
+    numbers. The headline number a teacher actually glances at (% attentive)
+    is the one worth smoothing; raw per-frame detections are still logged to
+    SQLite untouched, so smoothing is purely a display-layer concern."""
+
+    def __init__(self, window: int = SMOOTHING_WINDOW):
+        self._history = deque(maxlen=window)
+
+    def update(self, stats: dict) -> dict:
+        self._history.append(stats)
+        n = len(self._history)
+        return {
+            "count": round(sum(s["count"] for s in self._history) / n),
+            "pct_attentive": sum(s["pct_attentive"] for s in self._history) / n,
+        }
+
+
+class DetectionWorker(threading.Thread):
+    """Runs capture+detect+classify on a loop, pushing FrameResult objects
+    into result_queue. Queue is maxsize=1 with drop-stale/keep-newest
+    semantics so the UI thread never falls behind a growing backlog."""
+
+    def __init__(self, window_id: int, result_queue: "queue.Queue[FrameResult]",
+                 capture_interval_s: float = 0.3, session_logger=None, session_id: int = None):
+        super().__init__(daemon=True)
+        self._window_id = window_id
+        self._result_queue = result_queue
+        self._capture_interval_s = capture_interval_s
+        self._stop_event = threading.Event()
+        self._face_detector = FaceDetector()
+        self._session_logger = session_logger
+        self._session_id = session_id
+        self._rolling_stats = RollingStats()
+
+    def stop(self):
+        self._stop_event.set()
+
+    def run(self):
+        while not self._stop_event.is_set():
+            loop_start = time.time()
+
+            frame = capture_window(self._window_id)
+            if frame is None:
+                self._push(FrameResult(frame_bgr=None, window_still_present=False))
+                break
+
+            frame = cv2.resize(frame, CAPTURE_SIZE)
+            faces = self._face_detector.detect(frame)
+
+            detections = []
+            for face in faces:
+                attention = estimate_attention(face.landmarks)
+                detections.append(Detection(face.x, face.y, face.w, face.h, attention))
+                self._draw_box(frame, face.x, face.y, face.w, face.h, attention)
+
+            now = time.time()
+            if self._session_logger is not None and detections:
+                self._session_logger.log_detections(self._session_id, detections, timestamp=now)
+            smoothed = self._rolling_stats.update(summarize(detections))
+            self._push(FrameResult(
+                frame_bgr=frame, detections=detections, smoothed_stats=smoothed, timestamp=now,
+            ))
+
+            elapsed = time.time() - loop_start
+            remaining = self._capture_interval_s - elapsed
+            if remaining > 0 and not self._stop_event.is_set():
+                self._stop_event.wait(remaining)
+
+    def _push(self, result: FrameResult):
+        try:
+            self._result_queue.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            self._result_queue.put_nowait(result)
+        except queue.Full:
+            pass
+
+    @staticmethod
+    def _draw_box(frame, x, y, w, h, attention):
+        color = BOX_COLORS.get(attention, (255, 255, 255))
+        cv2.rectangle(frame, (x, y), (x + w, y + h), color, 2)

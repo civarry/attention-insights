@@ -1,0 +1,11 @@
+opencv-python<5
+# Pinned below 5.0: OpenCV 5.x removed cv2.CascadeClassifier (classic Haar
+# cascade support) from the main module in favor of the DNN-based
+# FaceDetectorYN. YuNet (also DNN-based, via FaceDetectorYN) is the primary
+# detector; the Haar cascade is kept only as a fallback if the YuNet model
+# file is missing, and that fallback needs the pre-5.0 API.
+numpy
+pyobjc-framework-Quartz
+pyobjc-framework-Cocoa
+pyobjc-framework-ApplicationServices
+Pillow
