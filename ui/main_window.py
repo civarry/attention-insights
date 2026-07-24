@@ -24,19 +24,23 @@ let a teacher tag "now covering: X" during a session so the timeline view
 the actual point of an assessment tool: not judging individual students,
 but flagging where the material itself lost attention.
 
-Topic markers can be dropped two ways: typed live in the entry field below
-("what am I covering right now"), or via the global hotkey (Cmd+Shift+M,
-hotkey.py) which drops an unlabeled timestamp without leaving the meeting
-app at all -- typing a label live requires alt-tabbing mid-lecture, which is
-exactly the kind of friction that means it won't get used consistently.
-Unlabeled hotkey markers get renamed after class from the timeline view.
+Topic markers are typed live in the entry field below ("what am I covering
+right now"). There used to also be a global hotkey (Cmd+Shift+M, hotkey.py)
+that dropped an unlabeled timestamp without leaving the meeting app -- it's
+been pulled out after a live test showed it reliably crashing the whole
+process. Root cause: AppKit invokes that kind of global key-event callback
+on a dedicated system thread (NSEventThread) that never gets a valid Python
+interpreter thread-state, so the instant the callback touched any Python
+code it hit a Fatal Python error -- not a catchable exception, a hard abort,
+every time. See hotkey.py for the full story if it's ever worth revisiting
+with a different underlying approach (e.g. a CGEventTap instead of
+NSEvent's global monitor).
 """
 import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from capture.mac_window_capture import list_capturable_windows
-from hotkey import GlobalHotkeyListener, is_accessibility_trusted
 from logging_.session_logger import SessionLogger
 from ui.overlay import OverlayPanel
 from ui.timeline import open_timeline_window
@@ -82,7 +86,6 @@ class MainWindow:
         self._session_logger = SessionLogger()
         self._worker: DetectionWorker | None = None
         self._overlay: OverlayPanel | None = None
-        self._hotkey_listener: GlobalHotkeyListener | None = None
         self._result_queue: "queue.Queue" = queue.Queue(maxsize=1)
         self._session_id: int | None = None
         self._windows_by_label: dict[str, object] = {}
@@ -93,23 +96,6 @@ class MainWindow:
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_exit)
         self.root.after(200, self._show_consent_notice)
-        self.root.after(400, self._maybe_show_hotkey_permission_hint)
-
-    def _maybe_show_hotkey_permission_hint(self):
-        # addGlobalMonitorForEventsMatchingMask_handler_ just silently never
-        # fires if this isn't granted -- no exception, no error, the hotkey
-        # simply does nothing. That's indistinguishable from "broken" unless
-        # it's called out upfront.
-        if is_accessibility_trusted():
-            return
-        messagebox.showinfo(
-            "Optional: enable the topic-marker hotkey",
-            "Cmd+Shift+M can drop a topic marker without leaving Zoom/Meet, but it "
-            "needs Accessibility permission for this app's process, which isn't "
-            "granted yet.\n\n"
-            "System Settings > Privacy & Security > Accessibility. Not required -- "
-            "you can still type topics in the app instead.",
-        )
 
     def _show_consent_notice(self):
         # This app captures video from whatever window you point it at and
@@ -287,9 +273,7 @@ class MainWindow:
         ttk.Label(card, text="Topic marker", style="SectionTitle.TLabel").pack(anchor="w")
         ttk.Label(
             card, text="Tag what you're covering right now, so the session "
-            "timeline can show which topics lost attention. Or press "
-            "⌘⇧M anywhere to drop an unlabeled marker instantly and "
-            "rename it later from Past Sessions.",
+            "timeline can show which topics lost attention.",
             style="CardMuted.TLabel", wraplength=APP_WIDTH - 72,
         ).pack(anchor="w", pady=(0, 10))
 
@@ -337,9 +321,6 @@ class MainWindow:
         self._overlay.set_on_close(self._toggle_overlay)
         self._worker.start()
 
-        self._hotkey_listener = GlobalHotkeyListener(self._on_hotkey_mark)
-        self._hotkey_listener.start()
-
         self._primary_btn.config(text="Stop Monitoring", style="Stop.TButton", command=self._on_stop)
         self._overlay_toggle_btn.config(state="normal", text="Hide Overlay")
         self._topic_entry.config(state="normal")
@@ -364,9 +345,6 @@ class MainWindow:
         if self._overlay is not None:
             self._overlay.destroy()
             self._overlay = None
-        if self._hotkey_listener is not None:
-            self._hotkey_listener.stop()
-            self._hotkey_listener = None
 
         self._primary_btn.config(text="Start Monitoring", style="Start.TButton", command=self._on_start)
         self._overlay_toggle_btn.config(state="disabled", text="Hide Overlay")
@@ -394,20 +372,6 @@ class MainWindow:
         self._session_logger.log_topic(self._session_id, label)
         self._status_var.set(f"Marked topic: {label}")
         self._topic_var.set("")
-
-    def _on_hotkey_mark(self):
-        # AppKit delivers global-monitor events on Cocoa's run loop, which Tk
-        # on macOS shares with its own mainloop -- but Tkinter itself isn't
-        # thread-safe, so route through root.after(0, ...) rather than touch
-        # the DB/UI directly here. Costs nothing if already on the main
-        # thread, and avoids a real bug if that assumption is ever wrong.
-        self.root.after(0, self._handle_hotkey_mark)
-
-    def _handle_hotkey_mark(self):
-        if self._session_id is None:
-            return
-        self._session_logger.mark_topic_boundary(self._session_id)
-        self._status_var.set("Marked topic boundary (⌘⇧M) — rename it later from Past Sessions.")
 
     def _poll(self):
         if self._worker is None:

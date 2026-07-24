@@ -1,22 +1,33 @@
 """
-Global hotkey for dropping a topic marker without leaving the meeting app.
+DISABLED -- DO NOT WIRE THIS BACK IN without a different underlying approach.
+Kept only as a record of what was tried and why it failed.
 
-Why this exists: the original "type a label and click Mark" flow requires
-alt-tabbing away from Zoom/Meet mid-lecture, which is exactly the kind of
-friction that means it won't get used consistently -- and a partially-marked
-session timeline is worse than an honestly-empty one, since it looks
-complete when it isn't.
+A live test (real Cmd+Shift+M press, real running app) reliably crashed the
+whole process, every time:
 
-This listens system-wide for Cmd+Shift+M (configurable) via AppKit's global
-NSEvent monitor and fires a callback with no label required -- the marker
-just records "something changed here"; labeling happens after class from the
-session history view (ui/timeline.py), when the teacher isn't mid-lecture.
+    Fatal Python error: PyEval_RestoreThread: the function must be called
+    with the GIL held, but the GIL is released (the current Python thread
+    state is NULL)
 
-Requires Accessibility (Input Monitoring) permission granted to the process
-running this -- System Settings > Privacy & Security > Accessibility. If not
-granted, addGlobalMonitorForEventsMatchingMask_handler_ silently never fires
-(no exception), so is_accessibility_trusted() below is used to warn upfront
-rather than have the feature look broken with no explanation.
+Root cause: addGlobalMonitorForEventsMatchingMask_handler_'s callback fires
+on a dedicated Apple-managed thread (NSEventThread), not the main thread
+this module originally assumed it would share with Tk's mainloop (see the
+old reasoning that used to be here -- it was wrong). That thread never gets
+a Python interpreter thread-state attached, so the instant _handle_event
+touches any Python object, the interpreter hard-aborts. This is a Fatal
+Python error, not a raisable exception -- no try/except anywhere in this
+codebase could have caught it.
+
+If a global hotkey is worth revisiting later, look at a CGEventTap-based
+approach instead (Quartz.CGEventTapCreate) -- a different pyobjc bridging
+path with more established working examples for exactly this use case --
+rather than NSEvent's global monitor.
+
+Original intent, for context: let a teacher drop a topic marker (Cmd+Shift+M)
+without alt-tabbing away from Zoom/Meet mid-lecture, since typing a label
+live is exactly the kind of friction that means it won't get used
+consistently. That need is currently only met by the in-app "type a label,
+click Mark" flow, which requires switching to this app's window.
 """
 import AppKit
 import ApplicationServices
