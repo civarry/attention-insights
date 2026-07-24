@@ -221,6 +221,18 @@ class MainWindow:
             row, text="Refresh", style="Secondary.TButton", command=self._refresh_windows,
         ).pack(side="left", padx=(8, 0))
 
+        # A browser is one OS window no matter how many tabs it has -- this
+        # list can never show "the Facebook tab" as distinct from "the Gmail
+        # tab", only "Chrome", labeled with whatever tab happened to be
+        # active at the moment of the last Refresh. Worth saying plainly
+        # right next to the picker, not just in the README, since it's easy
+        # to assume the label tracks a specific tab when it doesn't.
+        ttk.Label(
+            card, text="⚠️ Showing each browser's current tab. If this isn't the "
+            "meeting, switch to it first, then Refresh.",
+            style="CardMuted.TLabel", wraplength=APP_WIDTH - 72,
+        ).pack(anchor="w", pady=(6, 0))
+
     def _build_action_buttons(self, parent):
         self._primary_btn = ttk.Button(
             parent, text="Start Monitoring", style="Start.TButton", command=self._on_start,
