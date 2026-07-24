@@ -33,6 +33,7 @@ FG = "#F5F5F7"
 ATTENTIVE_COLOR = "#4CD964"
 MID_COLOR = "#E8B84B"
 INATTENTIVE_COLOR = "#FF5B5B"
+OFF_TARGET_COLOR = "#FF9F0A"
 
 
 class OverlayPanel:
@@ -119,15 +120,30 @@ class OverlayPanel:
         self.window.lift()
         self.window.after(TOPMOST_REASSERT_MS, self._reassert_topmost)
 
-    def update_frame(self, frame_bgr, smoothed_stats=None):
+    def update_frame(self, frame_bgr, smoothed_stats=None, on_target=True):
         resized = cv2.resize(frame_bgr, (self._video_width, self._video_height))
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         image = Image.fromarray(rgb)
         self._photo_ref = ImageTk.PhotoImage(image=image)
         self._video_label.configure(image=self._photo_ref)
 
-        if smoothed_stats:
+        if not on_target:
+            self._show_off_target_warning()
+        elif smoothed_stats:
             self._update_stats(smoothed_stats)
+
+    def _show_off_target_warning(self):
+        # Detection is paused in this state (see worker.py) rather than
+        # quietly running on whatever page is actually visible -- the video
+        # thumbnail still updates above so the teacher can immediately see
+        # *why* (wrong tab), but the numbers are replaced instead of showing
+        # stale or wrong data.
+        self._count_label.config(text="Not on monitored tab", fg=OFF_TARGET_COLOR)
+        self._pct_label.config(text="Detection paused until you switch back", fg=OFF_TARGET_COLOR)
+        canvas = self._bar_canvas
+        canvas.delete("all")
+        width = canvas.winfo_width() or (self._video_width - 28)
+        canvas.create_rectangle(0, 0, width, 8, fill=OFF_TARGET_COLOR, width=0)
 
     def _update_stats(self, stats):
         # These are the *smoothed* (short rolling-window average) numbers

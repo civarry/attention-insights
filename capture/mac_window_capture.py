@@ -99,3 +99,23 @@ def capture_window(window_id: int) -> np.ndarray | None:
 def is_blank(frame: np.ndarray) -> bool:
     """Heuristic check for the "permission not granted" blank-frame case."""
     return frame is None or not frame.any()
+
+
+def get_window_title(window_id: int) -> str | None:
+    """Current title of a specific window, re-queried live.
+
+    A browser is one OS window regardless of how many tabs it has -- Quartz
+    has no concept of "tab", only "window". Capturing by window_id (stable,
+    used throughout this module) correctly survives the window's title
+    changing, but says nothing about *which tab* is now visible inside that
+    window. Since most browsers set the OS window title to match the active
+    tab's page title, polling this and comparing against the title recorded
+    when a session started is the cheapest available signal for "the teacher
+    tabbed away from the meeting" -- see worker.py's on-target check.
+    """
+    options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    raw_windows = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID)
+    for w in raw_windows:
+        if w.get("kCGWindowNumber") == window_id:
+            return w.get("kCGWindowName", "") or ""
+    return None

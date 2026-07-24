@@ -44,6 +44,7 @@ ACCENT = "#6A3892"
 ATTENTIVE = "#2FA84F"
 MID = "#C9A227"
 INATTENTIVE = "#D64545"
+OFF_TARGET = "#C9761A"
 START_COLOR = "#2FA84F"
 STOP_COLOR = "#D64545"
 
@@ -67,6 +68,8 @@ class MainWindow:
         self._result_queue: "queue.Queue" = queue.Queue(maxsize=1)
         self._session_id: int | None = None
         self._windows_by_label: dict[str, object] = {}
+        self._monitoring_label = ""
+        self._was_off_target = False
 
         self._init_style()
         self._build_ui()
@@ -157,8 +160,11 @@ class MainWindow:
 
         ttk.Label(card, text="Meeting window", style="SectionTitle.TLabel").pack(anchor="w")
         ttk.Label(
-            card, text="Pick the browser or app window showing the call.",
-            style="CardMuted.TLabel",
+            card, text="Pick the browser or app window showing the call. This "
+            "captures the whole window, not a single tab — if you might switch "
+            "tabs mid-class, pop the meeting into its own separate browser window "
+            "first so switching your other tabs doesn't interrupt monitoring.",
+            style="CardMuted.TLabel", wraplength=APP_WIDTH - 72,
         ).pack(anchor="w", pady=(0, 10))
 
         row = ttk.Frame(card, style="Card.TFrame")
@@ -287,6 +293,7 @@ class MainWindow:
         self._overlay_toggle_btn.config(state="normal", text="Hide Overlay")
         self._topic_entry.config(state="normal")
         self._topic_btn.config(state="normal")
+        self._monitoring_label = target.display_name
         self._status_var.set(f"Monitoring: {target.display_name}")
         self.root.after(POLL_MS, self._poll)
 
@@ -363,18 +370,41 @@ class MainWindow:
                 return
             if result.frame_bgr is not None:
                 if self._overlay is not None:
-                    self._overlay.update_frame(result.frame_bgr, result.smoothed_stats)
-                self._update_status_card(result.smoothed_stats)
+                    self._overlay.update_frame(result.frame_bgr, result.smoothed_stats, result.on_target)
+                if result.on_target:
+                    self._update_status_card(result.smoothed_stats)
+                else:
+                    self._show_off_target_status(result.expected_title, result.current_title)
         except queue.Empty:
             pass
 
         if self._worker is not None:
             self.root.after(POLL_MS, self._poll)
 
+    def _show_off_target_status(self, expected_title, current_title):
+        # Mirrors ui/overlay.py's off-target state -- see worker.py for why
+        # detection is paused rather than silently running on the wrong tab.
+        self._was_off_target = True
+        self._count_stat.config(text="—")
+        self._pct_stat.config(text="—", foreground=OFF_TARGET)
+        self._bar_canvas.delete("all")
+        width = self._bar_canvas.winfo_width() or (APP_WIDTH - 64)
+        self._bar_canvas.create_rectangle(0, 0, width, 10, fill=OFF_TARGET, width=0)
+        self._status_var.set(
+            f"Not on the monitored tab (now showing \"{current_title}\", expected "
+            f"\"{expected_title}\"). Switch back to resume."
+        )
+
     def _update_status_card(self, stats):
         # stats are the short-rolling-window smoothed numbers from
         # worker.RollingStats, not one frame's raw count -- see worker.py for
         # why a single noisy frame shouldn't visibly move this number.
+        if self._was_off_target:
+            # Only reset the status line on the off-target -> on-target
+            # transition, not every poll tick -- otherwise this would stomp
+            # over transient messages like "Marked topic: X" within 150ms.
+            self._status_var.set(f"Monitoring: {self._monitoring_label}")
+            self._was_off_target = False
         self._count_stat.config(text=str(stats["count"]))
 
         pct = stats["pct_attentive"]

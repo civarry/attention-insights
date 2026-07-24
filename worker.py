@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from capture.mac_window_capture import capture_window
+from capture.mac_window_capture import capture_window, get_window_title
 from detection.attention import FACING_SCREEN, TURNED_AWAY, estimate_attention
 from detection.face_detector import FaceDetector
 from tracking import FaceTracker
@@ -50,6 +50,9 @@ class FrameResult:
     smoothed_stats: dict = field(default_factory=dict)
     timestamp: float = 0.0
     window_still_present: bool = True
+    on_target: bool = True  # False if the captured window's tab drifted away
+    expected_title: str = ""
+    current_title: str = ""
 
 
 def summarize(detections: list) -> dict:
@@ -104,6 +107,7 @@ class DetectionWorker(threading.Thread):
         self._rolling_stats = RollingStats()
         self._face_tracker = FaceTracker()
         self._peak_count = 0
+        self._expected_title: str | None = None
 
     def stop(self):
         self._stop_event.set()
@@ -125,7 +129,38 @@ class DetectionWorker(threading.Thread):
                 self._push(FrameResult(frame_bgr=None, window_still_present=False))
                 break
 
+            # A browser is one OS window regardless of tab count -- capturing
+            # by window_id survives the window's title changing, but says
+            # nothing about *which tab* is now on screen. If the teacher tabs
+            # away from the meeting to check email/notes, we'd otherwise
+            # silently run face detection on whatever that other page shows.
+            # Comparing the current title against the one recorded when the
+            # session started is the cheapest available signal for that.
+            current_title = get_window_title(self._window_id)
+            if self._expected_title is None and current_title:
+                self._expected_title = current_title
+            on_target = not (current_title and self._expected_title and current_title != self._expected_title)
+
             frame = cv2.resize(frame, CAPTURE_SIZE)
+            now = time.time()
+
+            if not on_target:
+                # Don't detect/log/track against a page that isn't the
+                # meeting -- that would feed garbage into the session data
+                # instead of just having a gap, and a gap is honest while
+                # wrong data isn't.
+                smoothed = self._rolling_stats.update(summarize([]))
+                self._push(FrameResult(
+                    frame_bgr=frame, detections=[], smoothed_stats=smoothed, timestamp=now,
+                    on_target=False, expected_title=self._expected_title or "",
+                    current_title=current_title or "",
+                ))
+                elapsed = time.time() - loop_start
+                remaining = self._capture_interval_s - elapsed
+                if remaining > 0 and not self._stop_event.is_set():
+                    self._stop_event.wait(remaining)
+                continue
+
             faces = self._face_detector.detect(frame)
             track_ids = self._face_tracker.update(faces)
             self._peak_count = max(self._peak_count, len(faces))
@@ -136,7 +171,6 @@ class DetectionWorker(threading.Thread):
                 detections.append(Detection(face.x, face.y, face.w, face.h, attention, track_id))
                 self._draw_box(frame, face.x, face.y, face.w, face.h, attention)
 
-            now = time.time()
             if self._session_logger is not None and detections:
                 self._session_logger.log_detections(self._session_id, detections, timestamp=now)
             smoothed = self._rolling_stats.update(summarize(detections))
