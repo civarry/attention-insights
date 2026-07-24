@@ -20,6 +20,7 @@ import numpy as np
 from capture.mac_window_capture import capture_window
 from detection.attention import FACING_SCREEN, TURNED_AWAY, estimate_attention
 from detection.face_detector import FaceDetector
+from tracking import FaceTracker
 
 SMOOTHING_WINDOW = 5
 
@@ -39,6 +40,7 @@ class Detection:
     w: int
     h: int
     attention: str  # "facing_screen" | "turned_away" | "unknown"
+    track_id: int = 0  # ephemeral, session-local continuity ID -- see tracking.py
 
 
 @dataclass
@@ -100,9 +102,19 @@ class DetectionWorker(threading.Thread):
         self._session_logger = session_logger
         self._session_id = session_id
         self._rolling_stats = RollingStats()
+        self._face_tracker = FaceTracker()
+        self._peak_count = 0
 
     def stop(self):
         self._stop_event.set()
+
+    @property
+    def distinct_track_count(self) -> int:
+        return self._face_tracker.distinct_track_count()
+
+    @property
+    def peak_count(self) -> int:
+        return self._peak_count
 
     def run(self):
         while not self._stop_event.is_set():
@@ -115,11 +127,13 @@ class DetectionWorker(threading.Thread):
 
             frame = cv2.resize(frame, CAPTURE_SIZE)
             faces = self._face_detector.detect(frame)
+            track_ids = self._face_tracker.update(faces)
+            self._peak_count = max(self._peak_count, len(faces))
 
             detections = []
-            for face in faces:
+            for face, track_id in zip(faces, track_ids):
                 attention = estimate_attention(face.landmarks)
-                detections.append(Detection(face.x, face.y, face.w, face.h, attention))
+                detections.append(Detection(face.x, face.y, face.w, face.h, attention, track_id))
                 self._draw_box(frame, face.x, face.y, face.w, face.h, attention)
 
             now = time.time()

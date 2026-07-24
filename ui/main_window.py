@@ -291,12 +291,17 @@ class MainWindow:
         self.root.after(POLL_MS, self._poll)
 
     def _on_stop(self):
+        distinct_faces, peak = None, None
         if self._worker is not None:
             self._worker.stop()
             self._worker.join(timeout=2)
+            distinct_faces = self._worker.distinct_track_count
+            peak = self._worker.peak_count
             self._worker = None
         if self._session_id is not None:
-            self._session_logger.end_session(self._session_id)
+            self._session_logger.end_session(
+                self._session_id, distinct_faces_tracked=distinct_faces, peak_simultaneous=peak,
+            )
             self._session_id = None
         if self._overlay is not None:
             self._overlay.destroy()
@@ -395,30 +400,35 @@ class MainWindow:
 
         win = tk.Toplevel(self.root)
         win.title("Past Sessions")
-        win.geometry("760x380")
+        win.geometry("820x380")
         win.configure(bg=BG)
 
-        columns = ("id", "started", "ended", "window", "frames", "avg_students", "pct_attentive")
+        columns = ("id", "started", "ended", "window", "frames", "avg_students",
+                   "peak", "distinct", "pct_attentive")
         tree = ttk.Treeview(win, columns=columns, show="headings")
         headings = {
             "id": "ID", "started": "Started", "ended": "Ended", "window": "Window",
-            "frames": "Frames", "avg_students": "Avg Students", "pct_attentive": "% Attentive",
+            "frames": "Frames", "avg_students": "Avg Simultaneous", "peak": "Peak",
+            "distinct": "Distinct Faces", "pct_attentive": "% Attentive",
         }
-        widths = {"id": 30, "started": 130, "ended": 130, "window": 160,
-                  "frames": 60, "avg_students": 90, "pct_attentive": 90}
+        widths = {"id": 30, "started": 120, "ended": 120, "window": 130,
+                  "frames": 55, "avg_students": 100, "peak": 50, "distinct": 90, "pct_attentive": 80}
         for col in columns:
             tree.heading(col, text=headings[col])
             tree.column(col, width=widths[col], anchor="center")
         tree.pack(fill="both", expand=True, padx=12, pady=(12, 6))
 
         if not summaries:
-            tree.insert("", "end", values=("-", "-", "-", "No sessions recorded yet", "-", "-", "-"))
+            tree.insert("", "end", values=("-", "-", "-", "No sessions recorded yet", "-", "-", "-", "-", "-"))
 
         session_by_iid = {}
         for s in summaries:
             iid = tree.insert("", "end", values=(
                 s.id, s.started_at[:19], (s.ended_at or "-")[:19], s.captured_window_title,
-                s.frame_count, f"{s.avg_students:.1f}", f"{s.pct_attentive:.0f}%",
+                s.frame_count, f"{s.avg_students:.1f}",
+                s.peak_simultaneous if s.peak_simultaneous is not None else "-",
+                s.distinct_faces_tracked if s.distinct_faces_tracked is not None else "-",
+                f"{s.pct_attentive:.0f}%",
             ))
             session_by_iid[iid] = s.id
 

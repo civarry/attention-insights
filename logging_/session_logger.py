@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY,
     started_at TEXT NOT NULL,
     ended_at TEXT,
-    captured_window_title TEXT
+    captured_window_title TEXT,
+    distinct_faces_tracked INTEGER,
+    peak_simultaneous INTEGER
 );
 CREATE TABLE IF NOT EXISTS detections (
     id INTEGER PRIMARY KEY,
@@ -44,7 +46,8 @@ CREATE TABLE IF NOT EXISTS detections (
     ts TEXT NOT NULL,
     face_index INTEGER NOT NULL,
     attention_state TEXT NOT NULL,
-    face_count_in_frame INTEGER NOT NULL
+    face_count_in_frame INTEGER NOT NULL,
+    track_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS topics (
     id INTEGER PRIMARY KEY,
@@ -72,6 +75,8 @@ class SessionSummary:
     frame_count: int
     avg_students: float
     pct_attentive: float
+    distinct_faces_tracked: int | None = None
+    peak_simultaneous: int | None = None
 
 
 @dataclass
@@ -109,25 +114,27 @@ class SessionLogger:
             self._conn.commit()
             return cur.lastrowid
 
-    def end_session(self, session_id: int):
+    def end_session(self, session_id: int, distinct_faces_tracked: int = None, peak_simultaneous: int = None):
         with self._lock:
             self._conn.execute(
-                "UPDATE sessions SET ended_at = ? WHERE id = ?", (_now_iso(), session_id)
+                "UPDATE sessions SET ended_at = ?, distinct_faces_tracked = ?, "
+                "peak_simultaneous = ? WHERE id = ?",
+                (_now_iso(), distinct_faces_tracked, peak_simultaneous, session_id),
             )
             self._conn.commit()
 
     def log_detections(self, session_id: int, detections: list, timestamp: float = None):
-        """detections: list of worker.Detection (needs .attention)."""
+        """detections: list of worker.Detection (needs .attention, .track_id)."""
         ts = datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat() if timestamp else _now_iso()
         face_count = len(detections)
         rows = [
-            (session_id, ts, i, d.attention, face_count)
+            (session_id, ts, i, d.attention, face_count, d.track_id)
             for i, d in enumerate(detections)
         ]
         with self._lock:
             self._conn.executemany(
                 "INSERT INTO detections (session_id, ts, face_index, attention_state, "
-                "face_count_in_frame) VALUES (?, ?, ?, ?, ?)",
+                "face_count_in_frame, track_id) VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
             )
             self._conn.commit()
@@ -163,12 +170,12 @@ class SessionLogger:
     def list_sessions(self) -> list[SessionSummary]:
         with self._lock:
             session_rows = self._conn.execute(
-                "SELECT id, started_at, ended_at, captured_window_title FROM sessions "
-                "ORDER BY id DESC"
+                "SELECT id, started_at, ended_at, captured_window_title, "
+                "distinct_faces_tracked, peak_simultaneous FROM sessions ORDER BY id DESC"
             ).fetchall()
 
             summaries = []
-            for session_id, started_at, ended_at, window_title in session_rows:
+            for session_id, started_at, ended_at, window_title, distinct_faces, peak in session_rows:
                 frame_stats = self._conn.execute(
                     "SELECT COUNT(DISTINCT ts), AVG(face_count_in_frame) FROM detections "
                     "WHERE session_id = ?",
@@ -190,6 +197,7 @@ class SessionLogger:
                     id=session_id, started_at=started_at, ended_at=ended_at,
                     captured_window_title=window_title, frame_count=frame_count,
                     avg_students=avg_students, pct_attentive=pct_attentive,
+                    distinct_faces_tracked=distinct_faces, peak_simultaneous=peak,
                 ))
             return summaries
 

@@ -62,7 +62,8 @@ def main():
 
     worker.stop()
     worker.join(timeout=2)
-    logger.end_session(session_id)
+    distinct_faces, peak = worker.distinct_track_count, worker.peak_count
+    logger.end_session(session_id, distinct_faces_tracked=distinct_faces, peak_simultaneous=peak)
 
     summaries = logger.list_sessions()
     match = next((s for s in summaries if s.id == session_id), None)
@@ -70,6 +71,8 @@ def main():
     print("\n--- live observation (from result queue) ---")
     print(f"frames with >=1 face: {live_frames_with_faces}")
     print(f"total detections: {live_total_detections}")
+    print(f"worker.distinct_track_count: {distinct_faces}")
+    print(f"worker.peak_count: {peak}")
 
     print("\n--- SQLite summary (SessionLogger.list_sessions) ---")
     if match is None:
@@ -79,7 +82,12 @@ def main():
     print(f"window: {match.captured_window_title}")
     print(f"frame_count (distinct ts with detections): {match.frame_count}")
     print(f"avg_students: {match.avg_students:.2f}")
-    print(f"emotion_distribution: {match.emotion_distribution}")
+    print(f"pct_attentive: {match.pct_attentive:.1f}%")
+    print(f"distinct_faces_tracked: {match.distinct_faces_tracked}")
+    print(f"peak_simultaneous: {match.peak_simultaneous}")
+
+    assert match.distinct_faces_tracked == distinct_faces, "distinct_faces_tracked mismatch"
+    assert match.peak_simultaneous == peak, "peak_simultaneous mismatch"
 
     ok = match.frame_count == live_frames_with_faces
     print(f"\nframe_count matches live observation: {ok}")

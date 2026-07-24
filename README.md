@@ -4,6 +4,10 @@ A macOS teacher-companion app for online classes (Zoom/Google Meet/etc.) that es
 
 This started as an earlier emotion-recognition project that classified student emotion from a Zoom/Meet gallery view. It's been rebuilt from the ground up for macOS, and the core idea changed along the way — see [Why attention, not emotion](#why-attention-not-emotion) below.
 
+![Preview of the main window, floating overlay, and session timeline](docs/preview.png)
+
+*Reconstructed directly from the current source (exact colors/labels/layout from `ui/main_window.py`, `ui/overlay.py`, `ui/timeline.py`) rather than a live screen capture — will be swapped for a real screenshot.*
+
 ## What it does
 
 - Captures a window you choose (a browser tab, Zoom, Meet — whatever's showing the call) and detects faces in it.
