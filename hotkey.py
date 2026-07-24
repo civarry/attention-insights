@@ -37,7 +37,7 @@ import ApplicationServices
 import Quartz
 
 DEFAULT_KEYCODE = 46  # kVK_ANSI_M
-REQUIRED_FLAGS = Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskShift
+REQUIRED_FLAGS = Quartz.kCGEventFlagMaskControl | Quartz.kCGEventFlagMaskShift
 FLAG_MASK = (
     Quartz.kCGEventFlagMaskCommand
     | Quartz.kCGEventFlagMaskShift
@@ -53,7 +53,7 @@ def is_accessibility_trusted() -> bool:
 
 
 class GlobalHotkeyListener(threading.Thread):
-    """Cmd+Shift+M anywhere on the system triggers on_trigger(), regardless
+    """Ctrl+Shift+M anywhere on the system triggers on_trigger(), regardless
     of which app is focused. on_trigger() is called from this listener's
     own background thread -- callers touching Tkinter/UI/DB state from it
     must marshal back to the main thread themselves (e.g. root.after(0,

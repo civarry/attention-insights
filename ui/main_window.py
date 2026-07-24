@@ -25,7 +25,7 @@ the actual point of an assessment tool: not judging individual students,
 but flagging where the material itself lost attention.
 
 Topic markers can be dropped two ways: typed live in the entry field below
-("what am I covering right now"), or via the global hotkey (Cmd+Shift+M,
+("what am I covering right now"), or via the global hotkey (Ctrl+Shift+M,
 hotkey.py) which drops an unlabeled timestamp without leaving the meeting
 app at all. That hotkey's first implementation (AppKit's NSEvent global
 monitor) reliably crashed the whole process on every real keypress -- its
@@ -107,7 +107,7 @@ class MainWindow:
             return
         messagebox.showinfo(
             "Optional: enable the topic-marker hotkey",
-            "Cmd+Shift+M can drop a topic marker without leaving Zoom/Meet, but it "
+            "Ctrl+Shift+M can drop a topic marker without leaving Zoom/Meet, but it "
             "needs Accessibility permission for this app's process, which isn't "
             "granted yet.\n\n"
             "System Settings > Privacy & Security > Accessibility. Not required -- "
@@ -291,7 +291,7 @@ class MainWindow:
         ttk.Label(
             card, text="Tag what you're covering right now, so the session "
             "timeline can show which topics lost attention. Or press "
-            "⌘⇧M anywhere to drop an unlabeled marker instantly and "
+            "⌃⇧M anywhere to drop an unlabeled marker instantly and "
             "rename it later from Past Sessions.",
             style="CardMuted.TLabel", wraplength=APP_WIDTH - 72,
         ).pack(anchor="w", pady=(0, 10))
@@ -411,7 +411,7 @@ class MainWindow:
         if self._session_id is None:
             return
         self._session_logger.mark_topic_boundary(self._session_id)
-        self._status_var.set("Marked topic boundary (⌘⇧M) — rename it later from Past Sessions.")
+        self._status_var.set("Marked topic boundary (⌃⇧M) — rename it later from Past Sessions.")
 
     def _poll(self):
         if self._worker is None:

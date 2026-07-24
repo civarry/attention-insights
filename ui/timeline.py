@@ -72,7 +72,7 @@ def open_timeline_window(parent: tk.Misc, session_logger, session_id: int):
     canvas.pack(fill="both", expand=True)
     hint = tk.Label(
         win, text="Click a marker to rename it. Amber markers were dropped via "
-        "⌘⇧M and still need a label.", fg=AXIS_COLOR, bg=BG_COLOR, font=(BODY_FONT, 10),
+        "⌃⇧M and still need a label.", fg=AXIS_COLOR, bg=BG_COLOR, font=(BODY_FONT, 10),
     )
     hint.pack(pady=(0, 6))
 
