@@ -147,6 +147,19 @@ class SessionLogger:
             )
             self._conn.commit()
 
+    def mark_topic_boundary(self, session_id: int) -> int:
+        """Used by the global hotkey (hotkey.py): records the timestamp with
+        a placeholder label, no live typing required. Meant to be renamed
+        later via rename_topic() from the session history view, once the
+        teacher isn't mid-lecture."""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO topics (session_id, ts, label) VALUES (?, ?, ?)",
+                (session_id, _now_iso(), UNLABELED),
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
     def rename_topic(self, topic_id: int, new_label: str):
         with self._lock:
             self._conn.execute(

@@ -14,7 +14,7 @@ This started as an earlier emotion-recognition project that classified student e
 - For each face, estimates whether it's oriented toward the screen ("attentive") or turned away, using head-pose geometry — not a guess at how someone feels.
 - Shows a small always-on-top overlay with legible live stats, instead of a full-size popup that eats a second monitor.
 - Logs every session to SQLite so you can review a timeline of % attentive over elapsed time after class, not just react to a live number.
-- Lets you drop topic markers ("now covering: mitochondria") during a session by typing them into the app, so the timeline can show *which topic* the room's attention dropped during. (A global hotkey for this without switching to the app was tried and pulled after it reliably crashed the process — see `hotkey.py` for the story.)
+- Lets you drop topic markers ("now covering: mitochondria") during a session — live by typing, or instantly via a global hotkey (`⌘⇧M`) without leaving the meeting app — so the timeline can show *which topic* the room's attention dropped during.
 
 ## Why attention, not emotion
 
@@ -52,6 +52,7 @@ python app.py
 The app will prompt for these on first use of each feature — grant them in **System Settings → Privacy & Security**:
 
 - **Screen Recording** — required to capture the meeting window. Without it, captured frames come back blank (no error, just black).
+- **Accessibility** — optional, only needed for the `⌘⇧M` global topic-marker hotkey. Everything else works without it.
 
 ## Project structure
 
@@ -61,7 +62,7 @@ capture/mac_window_capture.py macOS window enumeration + capture (Quartz)
 detection/face_detector.py    YuNet (DNN) face detector, with landmarks; Haar cascade fallback
 detection/attention.py        head-pose → facing_screen / turned_away
 worker.py                     background capture→detect→classify loop + rolling-average smoothing
-hotkey.py                     disabled global-hotkey attempt, kept as a record of why it crashed
+hotkey.py                     global ⌘⇧M listener for topic markers (Quartz.CGEventTapCreate)
 logging_/session_logger.py    SQLite session/detection/topic logging
 ui/main_window.py             main window: window picker, start/stop, live status, topic marker
 ui/overlay.py                 always-on-top floating stats overlay
@@ -71,7 +72,7 @@ models/legacy/                original project's model files, kept for provenanc
 
 ## Roadmap
 
-- Transcript-based topic detection (on-device speech-to-text of the teacher's mic) as a lower-friction alternative to typing topic markers, since it doesn't depend on the participant gallery being visible.
+- Transcript-based topic detection (on-device speech-to-text of the teacher's mic) as a lower-friction alternative to manual/hotkey topic marking, since it doesn't depend on the participant gallery being visible.
 - Auto-suggested topic boundaries from shared-screen content changes.
 
 ## License
