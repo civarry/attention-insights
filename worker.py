@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
+import objc
 
 from capture.mac_window_capture import capture_window, get_window_title
 from detection.attention import FACING_SCREEN, TURNED_AWAY, estimate_attention
@@ -122,66 +123,80 @@ class DetectionWorker(threading.Thread):
 
     def run(self):
         while not self._stop_event.is_set():
-            loop_start = time.time()
+            # capture_window() and get_window_title() both call into Quartz
+            # (Objective-C) every iteration. pyobjc's bridge autoreleases
+            # objects it creates, and a background thread has no run-loop of
+            # its own periodically draining that pool the way the main
+            # thread's does -- left unmanaged, those objects accumulate for
+            # the life of the thread. Over a long session this crashes the
+            # whole process with an abort, not a catchable Python exception
+            # (confirmed live: a real run aborted after ~2 minutes). Draining
+            # the pool once per loop iteration is the fix.
+            with objc.autorelease_pool():
+                self._run_one_iteration()
 
-            frame = capture_window(self._window_id)
-            if frame is None:
-                self._push(FrameResult(frame_bgr=None, window_still_present=False))
-                break
+    def _run_one_iteration(self):
+        loop_start = time.time()
 
-            # A browser is one OS window regardless of tab count -- capturing
-            # by window_id survives the window's title changing, but says
-            # nothing about *which tab* is now on screen. If the teacher tabs
-            # away from the meeting to check email/notes, we'd otherwise
-            # silently run face detection on whatever that other page shows.
-            # Comparing the current title against the one recorded when the
-            # session started is the cheapest available signal for that.
-            current_title = get_window_title(self._window_id)
-            if self._expected_title is None and current_title:
-                self._expected_title = current_title
-            on_target = not (current_title and self._expected_title and current_title != self._expected_title)
+        frame = capture_window(self._window_id)
+        if frame is None:
+            self._push(FrameResult(frame_bgr=None, window_still_present=False))
+            self._stop_event.set()
+            return
 
-            frame = cv2.resize(frame, CAPTURE_SIZE)
-            now = time.time()
+        # A browser is one OS window regardless of tab count -- capturing
+        # by window_id survives the window's title changing, but says
+        # nothing about *which tab* is now on screen. If the teacher tabs
+        # away from the meeting to check email/notes, we'd otherwise
+        # silently run face detection on whatever that other page shows.
+        # Comparing the current title against the one recorded when the
+        # session started is the cheapest available signal for that.
+        current_title = get_window_title(self._window_id)
+        if self._expected_title is None and current_title:
+            self._expected_title = current_title
+        on_target = not (current_title and self._expected_title and current_title != self._expected_title)
 
-            if not on_target:
-                # Don't detect/log/track against a page that isn't the
-                # meeting -- that would feed garbage into the session data
-                # instead of just having a gap, and a gap is honest while
-                # wrong data isn't.
-                smoothed = self._rolling_stats.update(summarize([]))
-                self._push(FrameResult(
-                    frame_bgr=frame, detections=[], smoothed_stats=smoothed, timestamp=now,
-                    on_target=False, expected_title=self._expected_title or "",
-                    current_title=current_title or "",
-                ))
-                elapsed = time.time() - loop_start
-                remaining = self._capture_interval_s - elapsed
-                if remaining > 0 and not self._stop_event.is_set():
-                    self._stop_event.wait(remaining)
-                continue
+        frame = cv2.resize(frame, CAPTURE_SIZE)
+        now = time.time()
 
-            faces = self._face_detector.detect(frame)
-            track_ids = self._face_tracker.update(faces)
-            self._peak_count = max(self._peak_count, len(faces))
-
-            detections = []
-            for face, track_id in zip(faces, track_ids):
-                attention = estimate_attention(face.landmarks)
-                detections.append(Detection(face.x, face.y, face.w, face.h, attention, track_id))
-                self._draw_box(frame, face.x, face.y, face.w, face.h, attention)
-
-            if self._session_logger is not None and detections:
-                self._session_logger.log_detections(self._session_id, detections, timestamp=now)
-            smoothed = self._rolling_stats.update(summarize(detections))
+        if not on_target:
+            # Don't detect/log/track against a page that isn't the
+            # meeting -- that would feed garbage into the session data
+            # instead of just having a gap, and a gap is honest while
+            # wrong data isn't.
+            smoothed = self._rolling_stats.update(summarize([]))
             self._push(FrameResult(
-                frame_bgr=frame, detections=detections, smoothed_stats=smoothed, timestamp=now,
+                frame_bgr=frame, detections=[], smoothed_stats=smoothed, timestamp=now,
+                on_target=False, expected_title=self._expected_title or "",
+                current_title=current_title or "",
             ))
+            self._sleep_for_remainder(loop_start)
+            return
 
-            elapsed = time.time() - loop_start
-            remaining = self._capture_interval_s - elapsed
-            if remaining > 0 and not self._stop_event.is_set():
-                self._stop_event.wait(remaining)
+        faces = self._face_detector.detect(frame)
+        track_ids = self._face_tracker.update(faces)
+        self._peak_count = max(self._peak_count, len(faces))
+
+        detections = []
+        for face, track_id in zip(faces, track_ids):
+            attention = estimate_attention(face.landmarks)
+            detections.append(Detection(face.x, face.y, face.w, face.h, attention, track_id))
+            self._draw_box(frame, face.x, face.y, face.w, face.h, attention)
+
+        if self._session_logger is not None and detections:
+            self._session_logger.log_detections(self._session_id, detections, timestamp=now)
+        smoothed = self._rolling_stats.update(summarize(detections))
+        self._push(FrameResult(
+            frame_bgr=frame, detections=detections, smoothed_stats=smoothed, timestamp=now,
+        ))
+
+        self._sleep_for_remainder(loop_start)
+
+    def _sleep_for_remainder(self, loop_start: float):
+        elapsed = time.time() - loop_start
+        remaining = self._capture_interval_s - elapsed
+        if remaining > 0 and not self._stop_event.is_set():
+            self._stop_event.wait(remaining)
 
     def _push(self, result: FrameResult):
         try:
